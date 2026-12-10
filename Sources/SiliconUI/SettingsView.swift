@@ -1214,19 +1214,7 @@ struct SettingsView: View {
     }
 
     private func chooseModelLibraryDirectory() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
-        panel.canCreateDirectories = true
-        panel.prompt = "Choose"
-        panel.message = "Where should downloaded models be stored?"
-        panel.directoryURL = model.settings.resolvedModelLibraryDirectory
-            ?? ModelLibrary.defaultRoot
-        if panel.runModal() == .OK, let url = panel.url {
-            model.settings.modelLibraryDirectory = url.path
-            Task { await model.applyModelLibrarySettings() }
-        }
+        ModelLibraryChooser.choose(for: model)
     }
 
     private func adoptModelsFolder() {
