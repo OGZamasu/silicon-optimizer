@@ -468,13 +468,19 @@ struct VideoView: View {
 /// (`_AVKit_SwiftUI` → `getSuperclassMetadata` → fatalError), taking the whole app down
 /// the moment a rendered clip appeared. The AppKit view is the same player without the
 /// wrapper, and it brings real transport controls with it.
+///
+/// Floating controls by default. On macOS 27 the `.inline` style, embedded in the Result
+/// card, drew the clip's first frame and no transport at all — no play/pause, no timeline,
+/// and clicking the frame did not bring them up — while `.floating` on this same view shows
+/// play/pause, the timeline, the duration and full screen, and plays.
 struct ClipPlayer: NSViewRepresentable {
     var url: URL
-    var controlsStyle: AVPlayerViewControlsStyle = .inline
+    var controlsStyle: AVPlayerViewControlsStyle = .floating
 
     func makeNSView(context: Context) -> AVPlayerView {
         let view = AVPlayerView()
         view.controlsStyle = controlsStyle
+        view.showsFullScreenToggleButton = true
         view.videoGravity = .resizeAspect
         view.player = AVPlayer(url: url)
         context.coordinator.url = url
@@ -482,6 +488,7 @@ struct ClipPlayer: NSViewRepresentable {
     }
 
     func updateNSView(_ view: AVPlayerView, context: Context) {
+        if view.controlsStyle != controlsStyle { view.controlsStyle = controlsStyle }
         // Only a different file replaces the player; anything else would restart
         // playback on every unrelated state change.
         guard context.coordinator.url != url else { return }

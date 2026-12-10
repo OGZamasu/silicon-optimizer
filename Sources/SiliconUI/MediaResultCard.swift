@@ -105,13 +105,17 @@ struct MediaResultCard: View {
 /// AppKit's `AVPlayerView` rather than SwiftUI's `VideoPlayer`, for the same reason the
 /// Video tab uses it: reliable controls, and it plays audio files just as happily with
 /// its compact control bar.
+///
+/// Video gets floating controls, as `ClipPlayer` does: macOS 27 drew the inline style's
+/// first frame with no transport over it. Audio keeps the inline bar — with no picture,
+/// floating controls would leave an empty box until hovered.
 private struct InlinePlayer: NSViewRepresentable {
     let url: URL
     let isAudio: Bool
 
     func makeNSView(context: Context) -> AVPlayerView {
         let view = AVPlayerView()
-        view.controlsStyle = .inline
+        view.controlsStyle = isAudio ? .inline : .floating
         view.showsFullScreenToggleButton = !isAudio
         view.player = AVPlayer(url: url)
         return view

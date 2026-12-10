@@ -152,7 +152,7 @@ struct FreeVideoVideoTabCard: View {
 
                 if let file = studio.displayedClip {
                     Divider()
-                    ClipPlayer(url: file, controlsStyle: .floating)
+                    ClipPlayer(url: file)
                         .frame(height: 210)
                         .clipShape(.rect(cornerRadius: 8))
                     HStack {
