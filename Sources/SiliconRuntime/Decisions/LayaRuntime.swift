@@ -79,8 +79,10 @@ public enum LayaInstallError: Error, LocalizedError, Equatable {
     public var errorDescription: String? {
         switch self {
         case .noModelLibrary:
-            "Set a model library folder in Settings first. Laya's environment and its "
-            + "weights are about 1.5 GB, and they must not land on the startup disk."
+            "Choose a model library folder first — in Decisions or in Settings → Models. "
+            + "Laya's environment and weights (about 1.5 GB) are written only into the "
+            + "Engine Cache of a library you chose. Any folder works, including the "
+            + "default library's own folder."
         case .libraryUnreachable(let path):
             "The model library at \(path) is not there. If it is on an external drive, "
             + "mount it and try again."
@@ -263,8 +265,9 @@ public actor LayaRuntime {
         guard let library else {
             return LayaInstallation(
                 missing: .libraryNotConfigured,
-                detail: "Choose a model library folder in Settings. Laya needs about 1.5 GB "
-                    + "and must not write to the startup disk."
+                detail: "Choose a model library folder to install into. Laya writes its "
+                    + "environment and weights (about 1.5 GB) only into that library's "
+                    + "Engine Cache; any folder you choose works, internal or external."
             )
         }
         var isDirectory: ObjCBool = false

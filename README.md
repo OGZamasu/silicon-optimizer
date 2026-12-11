@@ -123,6 +123,12 @@ first/last frames, canvas and sampling settings, progress, job-specific cancella
 saved MP4 playback. It uses your hardware without a cloud API key; the CUDA engine and
 model setup remain on that computer. See the [FreeVideo connection guide](docs/FREEVIDEO.md).
 
+For a cloud fallback when no video node is ready, the **Google Gemini video** card uses
+Google's Gemini Omni Flash with your own Gemini API key. It is off until you save a key and
+switch it on, shows the estimated charge before every request, and saves each finished MP4
+with the rest of your videos. Your prompt and frames go to Google and each clip is billed to
+your project. See the [Gemini video guide](docs/GEMINI-VIDEO.md).
+
 The optional OpenMontage, LivePortrait and Deep-Live-Cam setups install a reviewed upstream
 commit, fetched by id and checked before anything in it runs, and only the hash-locked Python
 packages in [`Resources/pinned-installs`](Resources/pinned-installs); LivePortrait's and

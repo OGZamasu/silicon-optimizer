@@ -778,6 +778,34 @@ struct LayaInstallTests {
         }
     }
 
+    /// The no-library message is what the owner reads next to the setup action. It has to
+    /// say what to do, and it must not tell them internal storage is unsupported — an
+    /// explicitly chosen folder on the startup disk is accepted (issue #110).
+    @Test func theNoLibraryMessageAsksForAChoiceWithoutRulingOutInternalStorage() {
+        let messages = [
+            LayaRuntime.installation(library: nil, script: nil).detail,
+            LayaInstallError.noModelLibrary.localizedDescription,
+        ]
+        for message in messages {
+            #expect(message.localizedCaseInsensitiveContains("choose"))
+            #expect(message.contains("Engine Cache"))
+            #expect(!message.localizedCaseInsensitiveContains("startup disk"))
+        }
+    }
+
+    /// The gate is "a folder was chosen and exists", not "the folder is on another
+    /// volume": a folder in the home directory gets past it.
+    @Test func anExplicitlyChosenInternalFolderPassesTheLibraryGate() throws {
+        let library = FileManager.default.temporaryDirectory
+            .appendingPathComponent("laya-internal-library-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: library, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: library) }
+
+        let installation = LayaRuntime.installation(library: library, script: nil)
+        #expect(installation.missing != .libraryNotConfigured)
+        #expect(installation.missing != .libraryUnreachable(library.path))
+    }
+
     /// An external drive that is not mounted is its own answer, not "not installed":
     /// the cure is to plug the drive in, not to download a gigabyte again.
     @Test func anUnmountedLibraryIsReportedAsUnreachable() async {

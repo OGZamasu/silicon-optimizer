@@ -1,3 +1,4 @@
+import SiliconCatalog
 import SiliconControl
 import SiliconRuntime
 import SwiftUI
@@ -19,7 +20,10 @@ import SwiftUI
 /// deciding — so nothing that was reachable before has stopped being reachable.
 struct DecisionsSection: View {
     @Environment(AppModel.self) private var model
-    @State private var status: ControlAPI.DecisionsStatus?
+    /// The status, refreshed on appearance and again whenever a Laya install finishes,
+    /// so a completed install shows as installed without leaving the pane.
+    @State private var feed = DecisionsStatusFeed<ControlAPI.DecisionsStatus>()
+    private var status: ControlAPI.DecisionsStatus? { feed.status }
     @State private var problem: String?
     @State private var showingBench = false
     @State private var busy = false
@@ -68,7 +72,7 @@ struct DecisionsSection: View {
                     .textSelection(.enabled)
             }
         }
-        .task { await refresh() }
+        .task { await feed.follow(installs) { await model.decisionsStatus() } }
         .sheet(isPresented: $showingBench) {
             DecisionBenchSheet(lanes: status?.lanes ?? []) { showingBench = false }
                 .environment(model)
@@ -221,20 +225,7 @@ struct DecisionsSection: View {
                         .lineLimit(1)
                 }
             } else if !chosen.installed {
-                HStack {
-                    Button("Install Laya…") {
-                        LayaInstallCenter.shared.install(
-                            checkpoint: LayaCheckpoint(rawValue: chosen.id) ?? .default
-                        )
-                    }
-                    .disabled(model.settings.resolvedModelLibraryDirectory == nil)
-                    Text(
-                        "\(ByteCountFormatter.string(fromByteCount: chosen.downloadBytes, countStyle: .file))"
-                        + ", into your model library — never the startup disk."
-                    )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                }
+                installSetup(chosen)
             } else if laya.loaded {
                 HStack {
                     Button("Unload now") { apply(.init(unloadLaya: true)) }
@@ -265,6 +256,48 @@ struct DecisionsSection: View {
         .font(.caption2)
         .foregroundStyle(.secondary)
         .textSelection(.enabled)
+    }
+
+    /// What the owner needs to install Laya: a library they chose, then the button, with
+    /// where it will write shown before anything is written.
+    ///
+    /// Laya never picks a location by itself, so a blank "Default" library setting is not
+    /// enough — but any folder chosen on purpose is, internal or external, the default
+    /// library's own folder included.
+    @ViewBuilder
+    private func installSetup(_ chosen: ControlAPI.LayaCheckpointView) -> some View {
+        let size = ByteCountFormatter.string(fromByteCount: chosen.downloadBytes, countStyle: .file)
+        if let library = model.settings.resolvedModelLibraryDirectory {
+            HStack {
+                Button("Install Laya…") {
+                    LayaInstallCenter.shared.install(
+                        checkpoint: LayaCheckpoint(rawValue: chosen.id) ?? .default
+                    )
+                }
+                Button("Change library…") { chooseModelLibrary() }
+                    .buttonStyle(.link)
+                    .font(.caption)
+            }
+            Text(
+                "About \(size), into the Engine Cache folder of the model library you chose: "
+                + LayaRuntime.hubCacheDirectory(library: library).path
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .textSelection(.enabled)
+        } else {
+            Text(
+                "Laya installs only into a model-library folder you choose. Its Python "
+                + "environment and weights (about \(size)) go into that folder's Engine "
+                + "Cache. Any folder works, on this Mac or an external drive — including "
+                + "the default library at \(ModelLibrary.defaultRoot.path), if that is "
+                + "where you want them."
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            Button("Choose model library…") { chooseModelLibrary() }
+        }
     }
 
     @ViewBuilder
@@ -381,7 +414,7 @@ struct DecisionsSection: View {
         Task {
             defer { busy = false }
             do {
-                status = try await model.updateDecisionLanes(update)
+                feed.replace(with: try await model.updateDecisionLanes(update))
                 problem = nil
             } catch {
                 problem = error.localizedDescription
@@ -390,6 +423,18 @@ struct DecisionsSection: View {
     }
 
     private func refresh() async {
-        status = await model.decisionsStatus()
+        await feed.refresh { await model.decisionsStatus() }
+    }
+
+    /// The library picker Settings uses, reached from here so the owner is not sent
+    /// looking for it. The lane's installed state depends on the library, so it is read
+    /// again once one is chosen.
+    private func chooseModelLibrary() {
+        let chosen = ModelLibraryChooser.choose(
+            for: model,
+            message: "Choose the model library Laya should install into. Any folder you "
+                + "pick works, including the default library."
+        )
+        if chosen { Task { await refresh() } }
     }
 }

@@ -539,7 +539,8 @@ extension AppModel {
                 LayaInstallError.noModelLibrary.localizedDescription
             )
         }
-        guard !(await LayaRuntime.shared.isInstalling) else {
+        guard !LayaInstallCenter.shared.isRunning,
+              !(await LayaRuntime.shared.isInstalling) else {
             throw ControlHostError.busy(
                 "A Laya install is already running on this Mac. Wait for it to finish."
             )
@@ -547,20 +548,16 @@ extension AppModel {
         let onlyWeights = request.checkpointOnly == true
         let picked = checkpoint
         LayaInstallCenter.shared.began(picked)
+        // The same path as the button, so a Decisions pane that is on screen shows this
+        // install's progress and its result without being navigated away from and back.
         Task.detached {
-            do {
+            await LayaInstallCenter.shared.run { progress in
                 if onlyWeights {
-                    try await LayaRuntime.shared.fetch(picked)
+                    try await LayaRuntime.shared.fetch(picked, progress: progress)
                 } else {
-                    try await LayaRuntime.shared.install(checkpoint: picked)
-                }
-                await MainActor.run { LayaInstallCenter.shared.finished(nil) }
-            } catch {
-                await MainActor.run {
-                    LayaInstallCenter.shared.finished(error.localizedDescription)
+                    try await LayaRuntime.shared.install(checkpoint: picked, progress: progress)
                 }
             }
-            await DecisionRouter.shared.forgetReadiness()
         }
         return .init(
             started: true, checkpoint: picked.rawValue,
@@ -735,6 +732,13 @@ extension AppModel {
 /// `BuddyCenter` is one: the install is a fact about this Mac rather than about any one
 /// view, it is started from a control route as well as from a button, and an extension
 /// cannot add a stored property to the model anyway.
+///
+/// One install path, whoever starts it. The button and `POST /decisions/install` both go
+/// through `run`, which does the three things at the end in a fixed order: the router's
+/// readiness is forgotten, then the progress state is cleared, then a completion event is
+/// sent. A screen that refreshes on that event therefore cannot read the readiness the
+/// install has just made stale — which is how a finished install used to look unfinished
+/// until the owner navigated away and back.
 @MainActor
 @Observable
 public final class LayaInstallCenter {
@@ -748,7 +752,21 @@ public final class LayaInstallCenter {
 
     public var isRunning: Bool { step != nil }
 
-    private init() {}
+    @ObservationIgnored private let invalidateReadiness: @Sendable () async -> Void
+    @ObservationIgnored private var listeners: [UUID: AsyncStream<LayaInstallOutcome>.Continuation] = [:]
+
+    /// `invalidateReadiness` is injectable so a test can finish a fake install without the
+    /// shared router; the app always uses the default.
+    init(
+        invalidateReadiness: @escaping @Sendable () async -> Void
+            = LayaInstallCenter.forgetRouterReadiness
+    ) {
+        self.invalidateReadiness = invalidateReadiness
+    }
+
+    private nonisolated static func forgetRouterReadiness() async {
+        await DecisionRouter.shared.forgetReadiness()
+    }
 
     func began(_ checkpoint: LayaCheckpoint) {
         self.checkpoint = checkpoint
@@ -759,6 +777,10 @@ public final class LayaInstallCenter {
     }
 
     func progressed(_ progress: LayaInstallProgress) {
+        // Progress arrives through hopped tasks, so one can land after the install has
+        // finished. Applying it then would put the progress bar back up with nothing
+        // running behind it.
+        guard isRunning else { return }
         step = progress.step
         detail = progress.detail
         fraction = progress.fraction
@@ -769,6 +791,44 @@ public final class LayaInstallCenter {
         detail = nil
         fraction = failure == nil ? 1 : 0
         error = failure
+        let outcome: LayaInstallOutcome = failure.map(LayaInstallOutcome.failed) ?? .installed
+        for listener in listeners.values { listener.yield(outcome) }
+    }
+
+    /// One event per finished install, success or failure, sent after readiness has been
+    /// forgotten. The stream ends when the caller stops iterating it.
+    func completionEvents() -> AsyncStream<LayaInstallOutcome> {
+        let (stream, continuation) = AsyncStream.makeStream(
+            of: LayaInstallOutcome.self, bufferingPolicy: .bufferingNewest(1)
+        )
+        let id = UUID()
+        listeners[id] = continuation
+        continuation.onTermination = { [weak self] _ in
+            Task { @MainActor in self?.listeners[id] = nil }
+        }
+        return stream
+    }
+
+    var listenerCount: Int { listeners.count }
+
+    /// Runs `work` to the end and reports it, in the order the type's comment describes.
+    /// The caller has already called `began`, so the panel shows the install as running
+    /// from the moment it was accepted.
+    func run(
+        _ work: @escaping @Sendable (
+            _ progress: @escaping @Sendable (LayaInstallProgress) -> Void
+        ) async throws -> Void
+    ) async {
+        var failure: String?
+        do {
+            try await work { [weak self] progress in
+                Task { @MainActor in self?.progressed(progress) }
+            }
+        } catch {
+            failure = error.localizedDescription
+        }
+        await invalidateReadiness()
+        finished(failure)
     }
 
     /// Starts one from the UI, with the progress wired up.
@@ -776,21 +836,19 @@ public final class LayaInstallCenter {
         guard !isRunning else { return }
         began(checkpoint)
         Task {
-            do {
+            await run { progress in
                 if weightsOnly {
-                    try await LayaRuntime.shared.fetch(checkpoint) { progress in
-                        Task { @MainActor in LayaInstallCenter.shared.progressed(progress) }
-                    }
+                    try await LayaRuntime.shared.fetch(checkpoint, progress: progress)
                 } else {
-                    try await LayaRuntime.shared.install(checkpoint: checkpoint) { progress in
-                        Task { @MainActor in LayaInstallCenter.shared.progressed(progress) }
-                    }
+                    try await LayaRuntime.shared.install(checkpoint: checkpoint, progress: progress)
                 }
-                finished(nil)
-            } catch {
-                finished(error.localizedDescription)
             }
-            await DecisionRouter.shared.forgetReadiness()
         }
     }
+}
+
+/// How an install ended, for whoever is watching for the end.
+public enum LayaInstallOutcome: Sendable, Equatable {
+    case installed
+    case failed(String)
 }
