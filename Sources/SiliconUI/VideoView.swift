@@ -27,7 +27,8 @@ struct VideoView: View {
     private var recentsInput: RecentsInput {
         .init(directory: model.settings.resolvedVideoOutputDirectory,
               files: model.videoBatchQueue.items.compactMap(\.file)
-                + model.freeVideoStudio.history.map(\.file))
+                + model.freeVideoStudio.history.map(\.file)
+                + model.geminiVideoStudio.history.map(\.file))
     }
 
     var body: some View {
@@ -39,6 +40,7 @@ struct VideoView: View {
                             FreeVideoVideoTabCard()
                             composerCard
                             ElevenLabsVideoTabCard()
+                            GeminiVideoTabCard()
                             PersonaCards()
                         }
                         .frame(width: 400)
@@ -54,6 +56,7 @@ struct VideoView: View {
                         FreeVideoVideoTabCard()
                         composerCard
                         ElevenLabsVideoTabCard()
+                        GeminiVideoTabCard()
                         VideoQueueView()
                         PersonaCards()
                         resultCard

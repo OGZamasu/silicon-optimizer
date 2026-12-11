@@ -51,15 +51,21 @@ public enum RemoteURLPolicy: Sendable {
         }
     }
 
-    /// Rejects a redirect outside the policy and removes a bearer credential whenever the
-    /// destination's normalized origin differs from the endpoint that issued it.
+    /// Headers that carry a credential and so never leave the origin that issued them.
+    /// `Authorization` is the bearer form; `x-goog-api-key` is how the Gemini API takes a key.
+    public static let credentialHeaders = ["Authorization", "x-goog-api-key"]
+
+    /// Rejects a redirect outside the policy and removes every credential header whenever
+    /// the destination's normalized origin differs from the endpoint that issued it.
     public func sanitized(
         _ request: URLRequest, credentialOrigin: URL?
     ) -> URLRequest? {
         guard let url = request.url, permits(url) else { return nil }
         var result = request
         if let credentialOrigin, !Self.sameOrigin(credentialOrigin, url) {
-            result.setValue(nil, forHTTPHeaderField: "Authorization")
+            for header in Self.credentialHeaders {
+                result.setValue(nil, forHTTPHeaderField: header)
+            }
         }
         return result
     }
@@ -279,6 +285,7 @@ public enum RemoteArtifactTransfer {
         policy: RemoteURLPolicy,
         credentialOrigin: URL? = nil,
         bearerToken: String? = nil,
+        apiKeyHeader: (name: String, value: String)? = nil,
         to destination: URL,
         maximumBytes: Int64,
         budget: RemoteByteBudget,
@@ -286,6 +293,14 @@ public enum RemoteArtifactTransfer {
         allowedContentTypes: [String],
         sessionConfiguration: URLSessionConfiguration = .ephemeral
     ) async throws -> URL {
+        // A key header is only accepted under a name the redirect check knows to strip,
+        // so a new caller cannot send a credential that would follow a redirect off-origin.
+        if let apiKeyHeader,
+           !RemoteURLPolicy.credentialHeaders.contains(where: {
+               $0.caseInsensitiveCompare(apiKeyHeader.name) == .orderedSame
+           }) {
+            throw RemoteTransferError.disallowedURL
+        }
         guard policy.isEnforceableByURLSession else { throw RemoteTransferError.disallowedURL }
         let manager = FileManager.default
         let directory = destination.deletingLastPathComponent()
@@ -300,6 +315,9 @@ public enum RemoteArtifactTransfer {
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         if let bearerToken {
             request.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization")
+        }
+        if let apiKeyHeader {
+            request.setValue(apiKeyHeader.value, forHTTPHeaderField: apiKeyHeader.name)
         }
         guard let safeRequest = policy.sanitized(request, credentialOrigin: credentialOrigin)
         else { throw RemoteTransferError.disallowedURL }

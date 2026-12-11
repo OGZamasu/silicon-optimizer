@@ -289,6 +289,22 @@ struct RemoteArtifactSecurityTests {
         #expect(publicPolicy.sanitized(privateRedirect, credentialOrigin: publicOrigin) == nil)
     }
 
+    /// The Gemini API takes its key in `x-goog-api-key`, not `Authorization`. A redirect to
+    /// another origin must drop it just the same.
+    @Test func googleAPIKeyHeadersAreOriginBound() throws {
+        let origin = URL(string: "https://generativelanguage.googleapis.com")!
+        let policy = RemoteURLPolicy.peerHost(origin)
+        var sameOrigin = URLRequest(url: URL(string: "https://generativelanguage.googleapis.com/v1beta/files/a")!)
+        sameOrigin.setValue("AIza-secret", forHTTPHeaderField: "x-goog-api-key")
+        #expect(policy.sanitized(sameOrigin, credentialOrigin: origin)?
+            .value(forHTTPHeaderField: "x-goog-api-key") == "AIza-secret")
+
+        var otherPort = URLRequest(url: URL(string: "https://generativelanguage.googleapis.com:8443/v1beta/files/a")!)
+        otherPort.setValue("AIza-secret", forHTTPHeaderField: "X-Goog-Api-Key")
+        let stripped = try #require(policy.sanitized(otherPort, credentialOrigin: origin))
+        #expect(stripped.value(forHTTPHeaderField: "x-goog-api-key") == nil)
+    }
+
     @Test func aggregateBudgetRejectsTheFirstBytePastTheLimit() throws {
         let budget = RemoteByteBudget(limit: 10)
         try budget.consume(6)

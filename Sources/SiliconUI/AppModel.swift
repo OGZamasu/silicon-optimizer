@@ -342,6 +342,13 @@ public final class AppModel {
         storageURL: readsCredentialsFromKeychain ? FreeVideoStudioStore.applicationURL : nil
     )
 
+    /// Gemini Omni Flash video. The key and saved state are the user's only in the running
+    /// app; injected settings get memory instead, so tests never reach the Keychain.
+    @ObservationIgnored lazy var geminiVideoStudio = GeminiVideoStudio(
+        storageURL: readsCredentialsFromKeychain ? GeminiVideoStudioStore.applicationURL : nil,
+        keys: readsCredentialsFromKeychain ? .keychain : .memory()
+    )
+
     // MARK: - UI state
 
     /// The tab on screen, restored from last launch so reopening the window lands
