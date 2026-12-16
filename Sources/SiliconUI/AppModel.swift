@@ -3189,6 +3189,10 @@ public final class AppModel {
         loadHuggingFaceToken()
         if let remembered = Tab(rawValue: settings.lastTab) { selectedTab = remembered }
         reapAbandonedServers()
+        // Before discovery, or a custom llama-server path from Settings is ignored until the
+        // Settings window happens to re-run discovery, and the app launches models on
+        // whatever build Homebrew or PATH offers instead.
+        RuntimeLocator.customPaths = settings.customRuntimePaths
         selector = RuntimeSelector.discover()
         // A PrismML fork fetched before its archive was pinned is no longer run; replace it
         // with the reviewed one (12 MB, digest-checked) so installed ternary models load.
@@ -3196,7 +3200,6 @@ public final class AppModel {
             installPrismRuntime()
         }
         imageRuntime = MFluxRuntime.locate()
-        RuntimeLocator.customPaths = settings.customRuntimePaths
 
         registerServerTermination()
         registerHandshakeCleanup()
@@ -4467,15 +4470,16 @@ public final class AppModel {
         }
         if let catalogID = model.catalogID, let entry = ModelCatalog.entry(id: catalogID),
            let recommendation = autoConfigurator().best(
-               for: entry, otherAppsInUse: memoryUsedByOtherApps
+               for: entry, otherAppsInUse: memoryUsedByOtherApps, requireInteractive: false
            ), recommendation.quantization == model.quantization {
             return recommendation.configuration
         }
 
         // Fall back to walking the context ladder directly for imported models the catalog has
-        // never heard of.
+        // never heard of. Same ceiling as catalog models (AutoConfigurator's 131K): stopping at
+        // 32K left a small imported coder at a quarter of the window it could easily afford.
         let planner = planner()
-        for context in [32_768, 16_384, 8192, 4096] {
+        for context in [131_072, 65_536, 32_768, 16_384, 8192, 4096] {
             let candidate = LoadConfiguration(
                 contextLength: min(context, shape.trainingContextLength),
                 kvCachePrecision: .f16, flashAttention: true,

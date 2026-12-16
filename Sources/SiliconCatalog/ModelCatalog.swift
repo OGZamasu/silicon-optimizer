@@ -14,7 +14,7 @@ public enum ModelCatalog {
         qwen3Coder30B, qwen3_8_27B, qwen3_8_27B_mlx, qwen3_30B_A3B, qwen3_32B, qwen3_14B,
         qwen3_8B, qwen3_4B, qwen3_4B_mlx, qwen3_1_7B, gptOSS20B, gptOSS120B, gemma3_27B,
         gemma3_12B, mistralSmall24B, llama3_3_70B, phi4_14B, glm4_5Air, qwen2_5VL_7B,
-        nomicEmbed,
+        deepseekV4_1Flash, nomicEmbed,
     ]
 
     public static func entry(id: String) -> ModelEntry? {
@@ -486,6 +486,54 @@ public enum ModelCatalog {
             )
         ],
         rating: 5, maxContext: 131_072
+    )
+
+    // MARK: - DeepSeek
+
+    /// Shape read from the GGUF header of Unsloth's 1214 release (`deepseek41` architecture).
+    /// Parameters count the 552B backbone only: the 196B Engram table is a per-layer embedding
+    /// that llama.cpp reads from disk a row at a time (`--lazy-mode on`), so it never occupies
+    /// memory and would only mislead the planner. The 1-bit quant's 122 GB of experts still
+    /// dwarfs any Mac under 128 GB, so this model is only ever run with expert streaming.
+    public static let deepseekV4_1Flash = ModelEntry(
+        id: "deepseek-v4.1-flash",
+        name: "DeepSeek V4.1 Flash",
+        author: "DeepSeek",
+        license: "MIT",
+        summary: """
+            DeepSeek's open frontier model: 552B parameters with 16B active per token and a \
+            1M-token context. Far larger than this Mac's memory, so it streams experts from \
+            the SSD: about 1.3 tokens per second, and long prompts take minutes, which is \
+            too slow for the agent harness's long opening prompt.
+            """,
+        category: .reasoning,
+        capabilities: [.reasoning, .toolCalling, .coding, .multilingual],
+        format: .gguf,
+        shape: ModelShape(
+            totalParameters: 552_000_000_000, blockCount: 40, embeddingLength: 5120,
+            feedForwardLength: 2304, headCount: 64, headCountKV: 1,
+            trainingContextLength: 1_048_576, vocabSize: 129_280, headDimension: 512,
+            moe: MoEShape(
+                expertCount: 384, expertsUsedPerToken: 6, expertFeedForwardLength: 2304,
+                moeLayerCount: 40, activeParameters: 16_000_000_000, hasSharedExpert: true
+            )
+        ),
+        variants: [
+            ModelVariant(
+                quantization: .iq1_S,
+                repository: "unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
+                filename: "UD-IQ1_S/DeepSeek-V4.1-Flash-1214-UD-IQ1_S-00001-of-00005.gguf",
+                downloadSize: Bytes(233_000_000_000),
+                additionalShards: (2...5).map {
+                    "UD-IQ1_S/DeepSeek-V4.1-Flash-1214-UD-IQ1_S-0000\($0)-of-00005.gguf"
+                }
+            )
+        ],
+        // Capped well below the trained 1M: prompts stream at ~11 tok/s, so 32K already
+        // takes most of an hour to fill, and every token of KV cache beyond it comes out of
+        // the expert cache that sets the generation speed.
+        rating: 5, maxContext: 32_768,
+        requiresRecentRuntime: true
     )
 
     // MARK: - Gemma

@@ -1072,7 +1072,7 @@ struct SettingsView: View {
                     VStack(alignment: .trailing, spacing: 1) {
                         HStack(spacing: 6) {
                             Badge(text: "Found", systemImage: "checkmark.circle.fill", tint: .green)
-                            if installation.hasExpertStreaming {
+                            if installation.canStreamExperts {
                                 Badge(
                                     text: "Expert streaming",
                                     systemImage: "arrow.down.doc",

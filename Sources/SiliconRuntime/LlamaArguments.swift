@@ -55,14 +55,32 @@ public struct LlamaArguments: Sendable {
         return arguments
     }
 
+    /// True when expert streaming runs on mainline's MoE cache rather than the slot pool.
+    var usesMoECache: Bool {
+        configuration.expertStreaming != nil
+            && installation?.hasExpertStreaming != true
+            && installation?.hasMoECache == true
+    }
+
+    /// The slot pool's `ubatch x experts_used <= slots` rule shrinks the micro-batch to a
+    /// handful of tokens. The MoE cache has no such rule, and each micro-batch touches nearly
+    /// every expert, so prompt processing re-reads most of the experts from disk once per
+    /// micro-batch: the bigger it is, the fewer passes. Measured on DeepSeek V4.1 Flash
+    /// (M5 Max, 36 GB): 5.4 tok/s prefill at 512, 11.0 tok/s at 2048.
+    static let moeCacheMicroBatch = 2048
+
     public func build() -> [String] {
+        let microBatch = usesMoECache
+            ? max(configuration.microBatchSize, Self.moeCacheMicroBatch)
+            : configuration.microBatchSize
+        let batch = max(configuration.batchSize, microBatch)
         var arguments: [String] = [
             "--model", model.primaryFile.path,
             "--host", "127.0.0.1",
             "--port", String(port),
             "--ctx-size", String(configuration.contextLength),
-            "--batch-size", String(configuration.batchSize),
-            "--ubatch-size", String(configuration.microBatchSize),
+            "--batch-size", String(batch),
+            "--ubatch-size", String(microBatch),
         ]
 
         // On Apple Silicon the GPU shares the same physical memory as the CPU, so there is no
@@ -130,9 +148,16 @@ public struct LlamaArguments: Sendable {
         return arguments
     }
 
-    /// Flags for the on-demand MoE expert paging described in ggml-org/llama.cpp#23324.
+    /// Flags for running an MoE model whose experts do not all fit in memory.
+    ///
+    /// Two llama.cpp mechanisms do this. The proof of concept in ggml-org/llama.cpp#23324
+    /// (`--moe-n-slots`) is used when the build has it; otherwise mainline's expert cache
+    /// stands in, sized to the same memory the planner gave the slot pool.
     func expertStreamingArguments() -> [String] {
         guard let streaming = configuration.expertStreaming else { return [] }
+        if installation?.hasExpertStreaming != true, installation?.hasMoECache == true {
+            return moeCacheArguments(slotCount: streaming.slotCount)
+        }
         var arguments = ["--moe-n-slots", String(streaming.slotCount)]
 
         // `--moe-n-layers` must always be sent, even though `--help` documents "0 = all layers".
@@ -158,6 +183,46 @@ public struct LlamaArguments: Sendable {
         return arguments
     }
 
+    /// The mainline equivalent of a `slotCount`-expert pool.
+    ///
+    ///  --cpu-moe            expert weights stay in host buffers, which with mmap means they
+    ///                       stay in the file and the OS pages them in on demand;
+    ///  --moe-cache-mib      a GPU-side LRU of the hot experts, sized to the slot pool;
+    ///  --load-mode mmap     so 100+ GB of experts are mapped rather than read at load;
+    ///  --lazy-mode on       per-layer embedding tables (DeepSeek V4.1's 100 GB Engram) are
+    ///                       read a row at a time instead of being kept resident;
+    ///  -ot …=CPU            those tables must live in a host buffer for lazy reads to apply;
+    ///                       the pattern matches nothing on models without them;
+    ///  --moe-cache-cpu-share 1
+    ///                       once the cache is full, misses are computed on the CPU straight
+    ///                       from the page cache instead of being copied to the GPU first.
+    ///                       Unified memory makes the copy pure overhead; measured on
+    ///                       DeepSeek V4.1 Flash it doubled prefill with no loss in generation;
+    ///  --no-warmup          warmup touches every expert, which would read the whole file.
+    func moeCacheArguments(slotCount: Int) -> [String] {
+        let perSlot = model.shape.map {
+            MemoryPlanner.weightBytes(
+                MemoryPlanner.parametersPerExpertSlot($0), model.quantization
+            )
+        } ?? .zero
+        let poolMiB = Int(perSlot.rawValue / 1_048_576) * max(slotCount, 1)
+        // The planner sized the pool for the slot patch's few-token micro-batch. This mode
+        // runs 2048-token batches, whose compute buffers the planner's estimate does not
+        // capture for wide architectures; a quarter of the pool goes to them instead.
+        // Measured on DeepSeek V4.1 Flash, 36 GB M5 Max, 32K context: the full 20.5 GB pool
+        // fails every request with Metal's "Compute error"; 16 GB serves normally.
+        let cacheMiB = max(1024, poolMiB * 3 / 4)
+        return [
+            "--cpu-moe",
+            "--moe-cache-mib", String(cacheMiB),
+            "--moe-cache-cpu-share", "1",
+            "--load-mode", "mmap",
+            "--lazy-mode", "on",
+            "--override-tensor", "per_layer_token_embd\\.weight=CPU",
+            "--no-warmup",
+        ]
+    }
+
     /// The command exactly as it will be run, for display in Advanced mode and for bug reports.
     public func displayCommand(executable: URL) -> String {
         ([executable.path] + build())
@@ -179,7 +244,7 @@ public struct LlamaArguments: Sendable {
                 problems.append("Expert streaming only applies to mixture-of-experts models.")
                 return problems
             }
-            if !streaming.satisfiesConstraint(
+            if !usesMoECache, !streaming.satisfiesConstraint(
                 microBatch: configuration.microBatchSize,
                 expertsUsedPerToken: moe.expertsUsedPerToken
             ) {
@@ -198,14 +263,15 @@ public struct LlamaArguments: Sendable {
                     + "\(moe.expertCount) experts — the extra slots would do nothing."
                 )
             }
-            if installation?.hasExpertStreaming == false {
+            if let installation, !installation.canStreamExperts {
                 problems.append(
-                    "The installed llama.cpp build does not accept --moe-n-slots."
+                    "The installed llama.cpp build has neither --moe-n-slots nor "
+                    + "--moe-cache-mib, so it cannot stream experts from disk."
                 )
             }
         }
 
-        if configuration.microBatchSize > configuration.batchSize {
+        if !usesMoECache, configuration.microBatchSize > configuration.batchSize {
             problems.append("Micro-batch cannot exceed batch size.")
         }
         // Flags the app already owns would be set twice, and the user's value would win in a
