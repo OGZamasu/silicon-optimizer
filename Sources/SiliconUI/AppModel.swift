@@ -4476,9 +4476,10 @@ public final class AppModel {
         }
 
         // Fall back to walking the context ladder directly for imported models the catalog has
-        // never heard of.
+        // never heard of. Same ceiling as catalog models (AutoConfigurator's 131K): stopping at
+        // 32K left a small imported coder at a quarter of the window it could easily afford.
         let planner = planner()
-        for context in [32_768, 16_384, 8192, 4096] {
+        for context in [131_072, 65_536, 32_768, 16_384, 8192, 4096] {
             let candidate = LoadConfiguration(
                 contextLength: min(context, shape.trainingContextLength),
                 kvCachePrecision: .f16, flashAttention: true,
