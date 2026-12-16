@@ -20,6 +20,7 @@ public enum RuntimeLocator {
                 version: help.version,
                 hasExpertStreaming: help.hasExpertStreaming,
                 hasPrismTernary: help.hasPrismTernary,
+                hasMoECache: help.hasMoECache,
                 source: source
             )
         }
@@ -188,6 +189,7 @@ public enum RuntimeLocator {
         var version: String?
         var hasExpertStreaming: Bool
         var hasPrismTernary: Bool
+        var hasMoECache: Bool
     }
 
     /// Asks the binary what it can do.
@@ -202,7 +204,10 @@ public enum RuntimeLocator {
         return Capabilities(
             version: parseVersion(from: banner),
             hasExpertStreaming: help.contains("--moe-n-slots"),
-            hasPrismTernary: supportsPrismTernary(executable)
+            hasPrismTernary: supportsPrismTernary(executable),
+            // Both flags are needed: the cache alone would still read every expert into
+            // memory at load unless the weights stay mapped and are read on demand.
+            hasMoECache: help.contains("--moe-cache-mib") && help.contains("--lazy-mode")
         )
     }
 

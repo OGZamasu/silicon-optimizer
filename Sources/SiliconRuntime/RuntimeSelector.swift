@@ -69,7 +69,7 @@ public struct RuntimeSelector: Sendable {
             }
 
             if configuration.expertStreaming != nil {
-                guard installation.hasExpertStreaming else {
+                guard installation.canStreamExperts else {
                     throw RuntimeError.expertStreamingUnsupported
                 }
                 return Selection(
@@ -105,6 +105,6 @@ public struct RuntimeSelector: Sendable {
     public var isAnythingInstalled: Bool { !available.isEmpty }
 
     public var expertStreamingAvailable: Bool {
-        available[.llamaCpp]?.hasExpertStreaming ?? false
+        available[.llamaCpp]?.canStreamExperts ?? false
     }
 }

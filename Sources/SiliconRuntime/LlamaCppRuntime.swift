@@ -102,7 +102,7 @@ public actor LlamaCppRuntime: InferenceRuntime {
 
         let problems = arguments.validate()
         if let blocking = problems.first, request.configuration.expertStreaming != nil,
-           installation.hasExpertStreaming == false {
+           installation.canStreamExperts == false {
             throw record(
                 RuntimeError.launchFailed(blocking), reason: .launchFailed,
                 model: request.model.id

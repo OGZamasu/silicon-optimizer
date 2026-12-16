@@ -87,13 +87,20 @@ public struct AutoConfigurator: Sendable {
     }
 
     /// The best configuration for one specific model, or nil if nothing usable fits.
-    public func best(for entry: ModelEntry, otherAppsInUse: Bytes = .zero) -> Recommendation? {
+    /// - Parameter requireInteractive: when false, a streaming configuration slower than the
+    ///   interactive floor is still returned if nothing faster exists. Ranking keeps the floor
+    ///   so a crawling giant never tops the recommendations; loading a model the user has
+    ///   already chosen and downloaded drops it, because a slow load beats one that cannot run.
+    public func best(
+        for entry: ModelEntry, otherAppsInUse: Bytes = .zero, requireInteractive: Bool = true
+    ) -> Recommendation? {
         var candidates: [Recommendation] = []
 
         for variant in entry.variants {
             let quantization = variant.quantization
             guard let tuned = tune(
-                entry: entry, quantization: quantization, otherAppsInUse: otherAppsInUse
+                entry: entry, quantization: quantization, otherAppsInUse: otherAppsInUse,
+                requireInteractive: requireInteractive
             ) else { continue }
             candidates.append(tuned)
         }
@@ -104,7 +111,8 @@ public struct AutoConfigurator: Sendable {
     // MARK: - Tuning a single (model, quantization) pair
 
     private func tune(
-        entry: ModelEntry, quantization: Quantization, otherAppsInUse: Bytes
+        entry: ModelEntry, quantization: Quantization, otherAppsInUse: Bytes,
+        requireInteractive: Bool = true
     ) -> Recommendation? {
         let shape = entry.shape
 
@@ -158,15 +166,21 @@ public struct AutoConfigurator: Sendable {
         // this is what lets a 128 GB-class model run on a 36 GB machine.
         if let moe = shape.moe, (profile.ssdReadMBps ?? 3000) >= 1500 {
             return tuneWithStreaming(
-                entry: entry, quantization: quantization, moe: moe, otherAppsInUse: otherAppsInUse
+                entry: entry, quantization: quantization, moe: moe, otherAppsInUse: otherAppsInUse,
+                requireInteractive: requireInteractive
             )
         }
         return nil
     }
 
     private func tuneWithStreaming(
-        entry: ModelEntry, quantization: Quantization, moe: MoEShape, otherAppsInUse: Bytes
+        entry: ModelEntry, quantization: Quantization, moe: MoEShape, otherAppsInUse: Bytes,
+        requireInteractive: Bool = true
     ) -> Recommendation? {
+        // Below the interactive floor, the first usable configuration from the top of the
+        // context ladder — kept only for when the caller accepts a slow model.
+        var slowFallback: Recommendation?
+
         let shape = entry.shape
         let perSlot = MemoryPlanner.weightBytes(
             MemoryPlanner.parametersPerExpertSlot(shape), quantization
@@ -210,9 +224,7 @@ public struct AutoConfigurator: Sendable {
             let speed = estimator(for: entry).estimate(
                 shape: shape, quantization: quantization, configuration: probe, plan: plan
             )
-            guard speed.generationTokensPerSecond >= Self.interactiveFloor else { continue }
-
-            return Recommendation(
+            let recommendation = Recommendation(
                 entry: entry, quantization: quantization, configuration: probe,
                 plan: plan, speed: speed,
                 // Streaming is a real compromise, so it should never outrank a model that fits
@@ -226,8 +238,13 @@ public struct AutoConfigurator: Sendable {
                     configuration: probe, plan: plan, speed: speed
                 )
             )
+            guard speed.generationTokensPerSecond >= Self.interactiveFloor else {
+                if slowFallback == nil { slowFallback = recommendation }
+                continue
+            }
+            return recommendation
         }
-        return nil
+        return requireInteractive ? nil : slowFallback
     }
 
     // MARK: - Scoring

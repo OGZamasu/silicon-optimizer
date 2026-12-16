@@ -119,7 +119,16 @@ public struct RuntimeInstallation: Sendable, Equatable {
     /// True when the build carries PrismML's ternary tensor types (PTQ1_0/PQ2_0) — their
     /// llama.cpp fork, which Bonsai 2's GGUF needs. Stock builds refuse the file.
     public var hasPrismTernary: Bool
+    /// True when the build has mainline llama.cpp's MoE expert cache (`--moe-cache-mib`) and
+    /// on-demand tensor reads (`--lazy-mode`): experts stay memory-mapped on disk and only the
+    /// hot ones are cached in GPU memory. This is the other way to run a model larger than
+    /// memory, and the only one builds from late 2026 onward ship.
+    public var hasMoECache: Bool
     public var source: Source
+
+    /// Whether this build can run a load whose experts do not all fit in memory, by either
+    /// mechanism.
+    public var canStreamExperts: Bool { hasExpertStreaming || hasMoECache }
 
     public enum Source: String, Sendable, Equatable {
         case bundled = "Bundled with the app"
@@ -131,13 +140,15 @@ public struct RuntimeInstallation: Sendable, Equatable {
 
     public init(
         kind: RuntimeKind, executable: URL, version: String?,
-        hasExpertStreaming: Bool, hasPrismTernary: Bool = false, source: Source
+        hasExpertStreaming: Bool, hasPrismTernary: Bool = false,
+        hasMoECache: Bool = false, source: Source
     ) {
         self.kind = kind
         self.executable = executable
         self.version = version
         self.hasExpertStreaming = hasExpertStreaming
         self.hasPrismTernary = hasPrismTernary
+        self.hasMoECache = hasMoECache
         self.source = source
     }
 }
